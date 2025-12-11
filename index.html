@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Tropicolor Downloader</title>
+  <script src="https://unpkg.com/@shopify/app-bridge@3"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+</head>
+
+<body style="font-family:Arial;padding:20px;">
+  <h2>Tropicolor Image Downloader</h2>
+
+  <input id="orderId" placeholder="Enter Order ID" style="width:100%;padding:10px;">
+  <button onclick="start()" style="width:100%;padding:10px;margin-top:10px;">
+    Download Images
+  </button>
+
+  <pre id="log"></pre>
+
+<script>
+let app;
+let sessionToken;
+
+function log(msg) {
+  document.getElementById("log").textContent += msg + "\n";
+}
+
+async function start() {
+  const orderId = document.getElementById("orderId").value;
+  if (!orderId) return;
+
+  log("Requesting session token...");
+
+  sessionToken = await app.getState().then(state => state.sessionToken);
+  log("Token acquired.");
+
+  fetchOrder(orderId);
+}
+
+async function fetchOrder(orderId) {
+  log("Fetching order...");
+
+  const res = await fetch(`/admin/api/2024-01/orders/${orderId}.json`, {
+    method: "GET",
+    headers: {
+      "Authorization": `Bearer ${sessionToken}`
+    }
+  });
+
+  const data = await res.json();
+  processOrder(data.order, orderId);
+}
+
+async function processOrder(order, orderId) {
+  const zip = new JSZip();
+  let index = 1;
+
+  for (const item of order.line_items) {
+    const props = item.properties || [];
+
+    let imageUrl = null;
+    let paper = null;
+    let size = null;
+
+    props.forEach(p => {
+      if (p.value.includes("cdn.shopify.com")) imageUrl = p.value;
+      if (/paper/i.test(p.name)) paper = p.value;
+      if (/size/i.test(p.name)) size = p.value;
+    });
+
+    if (!imageUrl) continue;
+
+    const qty = item.quantity;
+    const cleanPaper = (paper || "Paper").replace(/\s+/g, "");
+    const cleanSize = (size || "Size").replace(/\s+/g, "");
+
+    const filename = `${cleanPaper}_${cleanSize}_Qty${qty}_${index}.jpg`;
+
+    log("Downloading " + filename);
+
+    const img = await fetch(imageUrl);
+    const blob = await img.blob();
+
+    zip.file(filename, blob);
+    index++;
+  }
+
+  log("Building ZIP...");
+  const blob = await zip.generateAsync({ type: "blob" });
+  saveAs(blob, `order-${orderId}.zip`);
+
+  log("Done!");
+}
+
+window.onload = () => {
+  app = window['app-bridge'].default({
+    apiKey: "{{apikey}}",
+    host: new URLSearchParams(window.location.search).get("host"),
+  });
+};
+</script>
+</body>
+</html>
